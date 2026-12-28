@@ -10,7 +10,11 @@ using System.Threading.Tasks;
 
 namespace Aurora.IO
 {
-    public class Serial
+    /// <summary>
+    /// access to a serial port. The port is shared by all instances.
+    /// Every instance runs a receiver thread until it is disposed
+    /// </summary>
+    public class Serial : IDisposable
     {
         private static SerialPort? m_SerialPort;
         /// <summary>
@@ -25,6 +29,9 @@ namespace Aurora.IO
         private readonly Logger m_Log;
         private readonly Logger m_LogRaw;
         private readonly BlockingCollection<string> m_ReceiverQueue = new BlockingCollection<string>();
+        // port opened by this instance
+        private SerialPort? m_OpenedPort;
+        private volatile bool m_Disposed;
 
         #region To Life and die in starlight
         public Serial()
@@ -34,16 +41,48 @@ namespace Aurora.IO
             Task.Run(() => ReceiverMethod());
         }
 
+        /// <summary>
+        /// end the receiver thread and close the port if it has been opened by this instance.
+        /// Data not processed yet is discarded
+        /// </summary>
+        public void Dispose()
+        {
+            bool closePort;
+            lock (m_SyncObject)
+            {
+                if (m_Disposed)
+                    return;
+                m_Disposed = true;
+                // ends the receiver thread
+                m_ReceiverQueue.CompleteAdding();
+                closePort = m_OpenedPort != null && ReferenceEquals(m_OpenedPort, SerialPort);
+                if (m_OpenedPort != null)
+                {
+                    m_OpenedPort.DataReceived -= SerialPortOnDataReceived;
+                    m_OpenedPort.ErrorReceived -= SerialPortOnErrorReceived;
+                    m_OpenedPort = null;
+                }
+            }
+            if (closePort)
+            {
+                Close();
+                // the next instance has to create a new port to receive its data
+                SerialPort = null;
+            }
+            GC.SuppressFinalize(this);
+        }
+
         #endregion
 
         private void ReceiverMethod()
         {
             string previouslyReceivedData = string.Empty;
-            do
+            foreach (string receivedData in m_ReceiverQueue.GetConsumingEnumerable())
             {
+                if (m_Disposed)
+                    break;
                 try
                 {
-                    string receivedData = m_ReceiverQueue.Take();
                     m_Log.Trace("Received:{0}", receivedData.Replace("\r", "\\r").Replace("\n", "\\n").Replace("\0", "\\0").Replace("\a", "\\a").Replace("\t", "\\t"));
                     if (LineSeparator.Length > 0)
                         previouslyReceivedData = ReceiveEndingsSeparated(receivedData, previouslyReceivedData);
@@ -54,7 +93,7 @@ namespace Aurora.IO
                 {
                     OnError(ex.Message);
                 }
-            } while (true);
+            }
         }
 
         private void ReceivePlainData(string receivedData)
@@ -118,12 +157,15 @@ namespace Aurora.IO
                            {
                                lock (m_SyncObject)
                                {
+                                   if (m_Disposed)
+                                       throw new ObjectDisposedException(nameof(Serial));
                                    if (SerialPort == null || SerialPort.BaudRate != baudrate || SerialPort.PortName != comPort)
                                    {
                                        m_Log.Trace(">> Init Serial Port: {0} baudrate {1} parity {2} dataBits {3} stopBits {4}", comPort, baudrate, parity, dataBits, stopBits);
                                        SerialPort = new SerialPort(comPort, baudrate, parity, dataBits, stopBits);
                                        SerialPort.DataReceived += SerialPortOnDataReceived;
                                        SerialPort.ErrorReceived += SerialPortOnErrorReceived;
+                                       m_OpenedPort = SerialPort;
                                        m_Log.Trace("<< Init Serial Port");
                                    }
                                    if (SerialPort != null && !SerialPort.IsOpen)
@@ -166,8 +208,14 @@ namespace Aurora.IO
                 m_Log.Error(ex, "error reading com {0}", ex);
             }
             
-            m_ReceiverQueue.Add(receivedString);
-
+            try
+            {
+                m_ReceiverQueue.Add(receivedString);
+            }
+            catch (InvalidOperationException)
+            {
+                m_Log.Trace("data received after dispose is discarded");
+            }
         }
 
         #region Properties
@@ -225,6 +273,8 @@ namespace Aurora.IO
                                    string dataSent;
                                    lock (m_SyncObject)
                                    {
+                                       if (m_Disposed)
+                                           throw new ObjectDisposedException(nameof(Serial));
                                        dataSent = $"{dataToSend}{new string(LineSeparator)}";
                                        if (SerialPort == null)
                                            throw new InvalidOperationException("serial port has not been opened");
