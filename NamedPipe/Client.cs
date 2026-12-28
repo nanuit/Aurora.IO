@@ -11,7 +11,6 @@ namespace Aurora.IO.NamedPipe
     {
         private Logger m_Log = LogManager.GetLogger("IpcClient");
         private NamedPipeClientStream m_Client;
-        private StreamWriter m_StremWriter;
         public Client(string pipeName, string pipeServer = ".")
         {
             m_Log.Warn($">> ctor");
@@ -32,7 +31,6 @@ namespace Aurora.IO.NamedPipe
             {
                 m_Log.Warn($">> Start");
                 m_Client.Connect(100);
-                m_StremWriter = new StreamWriter(m_Client);
                 retVal = true;
             }
             catch (Exception ex)

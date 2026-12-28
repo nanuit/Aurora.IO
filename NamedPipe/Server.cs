@@ -13,7 +13,7 @@ namespace Aurora.IO.NamedPipe
     {
         #region Events                                
         public delegate void ClientMessageReceivedHandler(T message);
-        public event ClientMessageReceivedHandler ClientMessageReceived;
+        public event ClientMessageReceivedHandler? ClientMessageReceived;
         private void OnClientMessageReceived(T message)
         {
             m_Log.Debug($"** Event: {message}");

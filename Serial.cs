@@ -12,8 +12,11 @@ namespace Aurora.IO
 {
     public class Serial
     {
-        private static SerialPort m_SerialPort;
-        public SerialPort SerialPort
+        private static SerialPort? m_SerialPort;
+        /// <summary>
+        /// used port, null until it has been opened
+        /// </summary>
+        public SerialPort? SerialPort
         {
             get { return m_SerialPort; }
             set { m_SerialPort = value; }
@@ -223,6 +226,8 @@ namespace Aurora.IO
                                    lock (m_SyncObject)
                                    {
                                        dataSent = $"{dataToSend}{new string(LineSeparator)}";
+                                       if (SerialPort == null)
+                                           throw new InvalidOperationException("serial port has not been opened");
                                        SerialPort.Write(dataSent);
                                    }
                                    m_Log.Warn("Send Data:{0}", dataSent);
@@ -252,12 +257,12 @@ namespace Aurora.IO
 
         public delegate void ErrorHandler(string errorText);
 
-        public event ConnectionLostHandler ConnectionLost;
-        public event ConnectionEstablishedHandler ConnectionEstablished;
-        public event LineReceivedHandler LinesReceived;
-        public event DataReceivedHandler DataReceived;
-        public event DataSentHandler DataSent;
-        public event ErrorHandler Error;
+        public event ConnectionLostHandler? ConnectionLost;
+        public event ConnectionEstablishedHandler? ConnectionEstablished;
+        public event LineReceivedHandler? LinesReceived;
+        public event DataReceivedHandler? DataReceived;
+        public event DataSentHandler? DataSent;
+        public event ErrorHandler? Error;
 
         private void OnDataReceived(byte[] bytes)
         {

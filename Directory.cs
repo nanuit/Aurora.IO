@@ -12,9 +12,11 @@ namespace Aurora.IO
         public static bool EnsureFileDirectory(string fileDirectory)
         {
             bool retVal = false;
-            if (!System.IO.Directory.Exists(PathLinuxed.GetDirectoryName(fileDirectory)))
+            string directory = PathLinuxed.GetDirectoryName(fileDirectory) ??
+                               throw new ArgumentNullException(nameof(fileDirectory), "path does not contain a directory");
+            if (!System.IO.Directory.Exists(directory))
             {
-                System.IO.Directory.CreateDirectory(PathLinuxed.GetDirectoryName(fileDirectory));
+                System.IO.Directory.CreateDirectory(directory);
                 retVal = true;
             }
             return (retVal);

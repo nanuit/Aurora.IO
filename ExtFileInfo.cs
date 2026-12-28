@@ -13,10 +13,10 @@ namespace Aurora.IO
     {
         private static Logger m_Log = LogManager.GetCurrentClassLogger();
         #region Properties
-        public string PropertyName { get; set; }
-        public string PropertyValueAsString { get; set; }
-        public object PropertyValue { get; set; }
-        public string PropertyKey { get; set; }
+        public string PropertyName { get; set; } = string.Empty;
+        public string PropertyValueAsString { get; set; } = string.Empty;
+        public object? PropertyValue { get; set; }
+        public string PropertyKey { get; set; } = string.Empty;
         #endregion
 
         public static List<ExtFileInfo> GetExtendedFileInfo(string fileWithPath)
@@ -35,7 +35,7 @@ namespace Aurora.IO
                     string value = string.Empty;
                     if (prop.ValueType == typeof(string[]))
                     {
-                        string[] arrays = prop.ValueAsObject as string[];
+                        string[] arrays = prop.ValueAsObject as string[] ?? Array.Empty<string>();
                         value = string.Join(";", arrays);
                     }
                     else
