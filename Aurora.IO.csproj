@@ -1,11 +1,11 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-    <TargetFrameworks>net6.0;net7.0;net48;net8.0</TargetFrameworks>
+    <TargetFrameworks>net6.0;net7.0;net48;net8.0;net9.0;net10.0</TargetFrameworks>
 		<AssemblyName>Aurora.IO</AssemblyName>
 		<RootNamespace>Aurora.IO</RootNamespace>
 		<GeneratePackageOnBuild>True</GeneratePackageOnBuild>
-		<VersionPrefix>1.0.10</VersionPrefix>
+		<VersionPrefix>1.0.11</VersionPrefix>
 		<PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
     <PackageRequireLicenseAcceptance>False</PackageRequireLicenseAcceptance>
 		<ImplicitUsings>disable</ImplicitUsings>
@@ -13,7 +13,7 @@
 		<Description>classes supporting IO operations</Description>
 		<Copyright>Nanuit(c) 2022</Copyright>
 		<PackageIcon>nuget.png</PackageIcon>
-		<PackageReleaseNotes>added net7.0 support</PackageReleaseNotes>
+		<PackageReleaseNotes>Named pipe server: added Stop to end the server and release the pipe, IsRunning reflects the state of the single server instance, messages longer than 1024 bytes are received completely, added net9.0 and net10.0 support</PackageReleaseNotes>
 		<UseWindowsForms>false</UseWindowsForms>
 		<UseWpf>false</UseWpf>
 		<GenerateDocumentationFile>true</GenerateDocumentationFile>
@@ -52,15 +52,7 @@
 		<PackageReference Include="ServiceStack.Text" Version="8.3.0" />
 		<PackageReference Include="Microsoft-Windows10-APICodePack-Shell" Version="1.1.8" />
 	</ItemGroup>
-	<ItemGroup Condition="'$(TargetFramework)' == 'net6.0'">
-	  <PackageReference Include="ServiceStack.Text.Core" Version="8.3.0" />
-	  <PackageReference Include="System.IO.Ports" Version="8.0.0" />
-	</ItemGroup>
-	<ItemGroup Condition="'$(TargetFramework)' == 'net7.0'">
-	  <PackageReference Include="ServiceStack.Text.Core" Version="8.3.0" />
-	  <PackageReference Include="System.IO.Ports" Version="8.0.0" />
-	</ItemGroup>
-	<ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+	<ItemGroup Condition="'$(TargetFramework)' != 'net48'">
 	  <PackageReference Include="ServiceStack.Text.Core" Version="8.3.0" />
 	  <PackageReference Include="System.IO.Ports" Version="8.0.0" />
 	</ItemGroup>

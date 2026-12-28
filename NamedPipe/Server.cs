@@ -114,7 +114,7 @@ namespace Aurora.IO.NamedPipe
         private NamedPipeServerStream CreatePipe()
         {
             //TODO: Plattformindependend solution
-            // asynchronous is needed to cancel waiting operations
+            // asynchronous is needed to end waiting operations by closing the pipe
             return (new NamedPipeServerStream(m_PipeName, PipeDirection.In, 1, PipeTransmissionMode.Message, PipeOptions.Asynchronous));
         }
 
@@ -122,7 +122,7 @@ namespace Aurora.IO.NamedPipe
         /// read one complete message, regardless of its length
         /// </summary>
         /// <returns>the message or an empty string if the client disconnected without sending a complete message</returns>
-        private string ReadMessage(NamedPipeServerStream server, CancellationToken stopToken)
+        private string ReadMessage(NamedPipeServerStream server)
         {
             using (MemoryStream message = new MemoryStream())
             {
@@ -130,7 +130,7 @@ namespace Aurora.IO.NamedPipe
                 do
                 {
                     m_Log.Warn($">> Read Stream");
-                    int readCount = server.ReadAsync(buffer, 0, buffer.Length, stopToken).GetAwaiter().GetResult();
+                    int readCount = server.ReadAsync(buffer, 0, buffer.Length).GetAwaiter().GetResult();
                     if (readCount == 0)
                         return (string.Empty);
                     message.Write(buffer, 0, readCount);
@@ -155,10 +155,17 @@ namespace Aurora.IO.NamedPipe
                     {
                         if (server == null)
                             server = CreatePipe();
-                        m_Log.Warn($">> Waiting for Connection");
-                        server.WaitForConnectionAsync(stopToken).GetAwaiter().GetResult();
-                        m_Log.Warn($"<< Waiting for Connection");
-                        string clientMessage = ReadMessage(server, stopToken);
+                        NamedPipeServerStream pipe = server;
+                        string clientMessage;
+                        // Closing the pipe reliably ends waiting operations. On .NET Framework a cancellation
+                        // gets lost if it is requested while the operation is being started.
+                        using (stopToken.Register(() => pipe.Dispose()))
+                        {
+                            m_Log.Warn($">> Waiting for Connection");
+                            pipe.WaitForConnectionAsync().GetAwaiter().GetResult();
+                            m_Log.Warn($"<< Waiting for Connection");
+                            clientMessage = ReadMessage(pipe);
+                        }
                         if (clientMessage.Length > 0)
                         {
                             var clientData = JsonSerializer.DeserializeFromString<T>(clientMessage);
