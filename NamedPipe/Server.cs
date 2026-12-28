@@ -2,6 +2,7 @@
 using System.IO;
 using System.IO.Pipes;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using NLog;
 using ServiceStack.Text;
@@ -21,15 +22,20 @@ namespace Aurora.IO.NamedPipe
         #endregion
         #region Properties
 
-        public bool IsRunning => m_Server != null;
+        /// <summary>
+        /// true as long as this server is waiting for or processing messages
+        /// </summary>
+        public bool IsRunning => m_Worker != null && !m_Worker.IsCompleted;
         #endregion
 
         #region Private Members
 
         private Logger m_Log = LogManager.GetLogger("IpcServer");
         private string m_PipeName;
-        private static NamedPipeServerStream m_Server;
-        private bool m_ToRun = false;
+        private static readonly TimeSpan m_StopTimeout = TimeSpan.FromSeconds(5);
+        private readonly object m_Lock = new object();
+        private CancellationTokenSource? m_StopSource;
+        private Task? m_Worker;
         #endregion                                    
         public Server(string pipeName)
         {
@@ -38,17 +44,27 @@ namespace Aurora.IO.NamedPipe
             m_Log.Warn($"<< Server ctor");
         }
 
+        /// <summary>
+        /// start listening for client messages
+        /// </summary>
+        /// <returns>true if the server has been started, false if it is already running or the pipe is in use</returns>
         public bool Start()
         {
             bool retVal = false;
             try
             {
                 m_Log.Warn($">> Start");
-                m_ToRun = true;
-                //TODO: Plattformindependend solution
-                m_Server = new NamedPipeServerStream(m_PipeName, PipeDirection.In, 1, PipeTransmissionMode.Message);
-                Task.Run(() => Worker(m_Server));
-                retVal = true;
+                lock (m_Lock)
+                {
+                    if (!IsRunning)
+                    {
+                        NamedPipeServerStream server = CreatePipe();
+                        CancellationTokenSource stopSource = new CancellationTokenSource();
+                        m_StopSource = stopSource;
+                        m_Worker = Task.Run(() => Worker(server, stopSource.Token));
+                        retVal = true;
+                    }
+                }
             }
             catch (IOException ioEx)
             {
@@ -65,8 +81,71 @@ namespace Aurora.IO.NamedPipe
             return (retVal);
         }
 
-        private void Worker(NamedPipeServerStream m_Server)
+        /// <summary>
+        /// stop listening and release the pipe. The server can be started again afterwards
+        /// </summary>
+        /// <returns>true if the server has stopped, false if a message is still being processed.
+        /// In this case, e.g. if called from the message handler, the server ends as soon as the handler returns</returns>
+        public bool Stop()
         {
+            bool retVal = false;
+            try
+            {
+                m_Log.Warn($">> Stop");
+                Task? worker;
+                lock (m_Lock)
+                {
+                    worker = m_Worker;
+                    m_StopSource?.Cancel();
+                }
+                // the worker can not wait for itself
+                if (worker == null)
+                    retVal = true;
+                else if (Task.CurrentId != worker.Id)
+                    retVal = worker.Wait(m_StopTimeout);
+            }
+            finally
+            {
+                m_Log.Warn($"<< Stop {retVal}");
+            }
+            return (retVal);
+        }
+
+        private NamedPipeServerStream CreatePipe()
+        {
+            //TODO: Plattformindependend solution
+            // asynchronous is needed to cancel waiting operations
+            return (new NamedPipeServerStream(m_PipeName, PipeDirection.In, 1, PipeTransmissionMode.Message, PipeOptions.Asynchronous));
+        }
+
+        /// <summary>
+        /// read one complete message, regardless of its length
+        /// </summary>
+        /// <returns>the message or an empty string if the client disconnected without sending a complete message</returns>
+        private string ReadMessage(NamedPipeServerStream server, CancellationToken stopToken)
+        {
+            using (MemoryStream message = new MemoryStream())
+            {
+                byte[] buffer = new byte[1024];
+                do
+                {
+                    m_Log.Warn($">> Read Stream");
+                    int readCount = server.ReadAsync(buffer, 0, buffer.Length, stopToken).GetAwaiter().GetResult();
+                    if (readCount == 0)
+                        return (string.Empty);
+                    message.Write(buffer, 0, readCount);
+                } while (!server.IsMessageComplete);
+
+                // decode at once, a block may end within a multi byte character
+                string retVal = Encoding.UTF8.GetString(message.ToArray());
+                m_Log.Debug($"** Client message {message.Length} long -> {retVal}#");
+                return (retVal);
+            }
+        }
+
+        private void Worker(NamedPipeServerStream? server, CancellationToken stopToken)
+        {
+            bool toRun = true;
             try
             {
                 m_Log.Warn($">> Worker");
@@ -74,34 +153,33 @@ namespace Aurora.IO.NamedPipe
                 {
                     try
                     {
-                        if (m_Server == null)
-                            m_Server = new NamedPipeServerStream(m_PipeName, PipeDirection.In, 1, PipeTransmissionMode.Message);
+                        if (server == null)
+                            server = CreatePipe();
                         m_Log.Warn($">> Waiting for Connection");
-                        m_Server.WaitForConnection();
+                        server.WaitForConnectionAsync(stopToken).GetAwaiter().GetResult();
                         m_Log.Warn($"<< Waiting for Connection");
-                        int readCount;
-                        do
+                        string clientMessage = ReadMessage(server, stopToken);
+                        if (clientMessage.Length > 0)
                         {
-                            m_Log.Warn($">> Read Stream");
-                            byte[] seBuffer = new byte[1024];
-                            readCount = m_Server.Read(seBuffer, 0, seBuffer.Length);
-                            string clientMessage = Encoding.UTF8.GetString(seBuffer, 0, readCount);
-                            m_Log.Debug($"** Client message completed?{m_Server.IsMessageComplete} {readCount} long -> {clientMessage}#");
                             var clientData = JsonSerializer.DeserializeFromString<T>(clientMessage);
                             m_Log.Debug($"** Client data: {clientData}");
-                            if (readCount > 0 && !object.Equals(clientData, default(T)))
+                            if (!object.Equals(clientData, default(T)))
                                 OnClientMessageReceived(clientData);
-                        } while (!m_Server.IsMessageComplete && readCount > 0);
+                        }
 
-                        m_Server.Dispose();
-                        m_Server = null;
+                        server.Dispose();
+                        server = null;
+                    }
+                    catch (Exception) when (stopToken.IsCancellationRequested)
+                    {
+                        m_Log.Debug($"** Worker stopped");
                     }
                     catch (Exception ex)
                     {
                         m_Log.Warn($"** Exception {ex}");
-                        m_ToRun = false;
+                        toRun = false;
                     }
-                } while (m_ToRun);
+                } while (toRun && !stopToken.IsCancellationRequested);
             }
             catch (Exception ex)
             {
@@ -109,6 +187,7 @@ namespace Aurora.IO.NamedPipe
             }
             finally
             {
+                server?.Dispose();
                 m_Log.Warn($"<< Worker");
             }
 
