@@ -12,7 +12,7 @@ namespace Aurora.IO.FileSystem
     /// A file is written under a temporary name first: a cancelled or failed copy never damages an existing target file.
     /// A moved source is only deleted after its copy is complete.
     /// </summary>
-    public class FileOperation
+    public class FileOperation : IFileOperation
     {
         #region Private Members
         private const int c_BufferSize = 1024 * 1024;
@@ -468,7 +468,7 @@ namespace Aurora.IO.FileSystem
             return answer;
         }
 
-        private static bool IsFileError(Exception ex)
+        internal static bool IsFileError(Exception ex)
         {
             return ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException || ex is NotSupportedException || ex is ArgumentException;
         }

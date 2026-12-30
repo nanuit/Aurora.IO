@@ -21,6 +21,7 @@ Targets: .NET Framework 4.8 and .NET 6 to 10. License: GPL-3.0-or-later.
   - [Finding duplicates](#finding-duplicates)
   - [Renaming several files](#renaming-several-files)
   - [Comparing directories](#comparing-directories)
+  - [ZIP archives](#zip-archives)
   - [Context menu of the Explorer](#context-menu-of-the-explorer)
 - [Texts of any size](#texts-of-any-size)
 - [Directories and paths](#directories-and-paths)
@@ -44,6 +45,8 @@ Targets: .NET Framework 4.8 and .NET 6 to 10. License: GPL-3.0-or-later.
 | | `DuplicateFinder` | finds files with the same name, size or content |
 | | `RenameRules`, `MultiRename` | renames several files with placeholders |
 | | `DirectoryComparer` | finds the differences of two directories |
+| | `ZipFileSystem`, `ZipCreator` | shows ZIP archives as directories, creates new ones |
+| | `IFileOperation` | common interface of `FileOperation` and `ZipCreator` |
 | | `ShellContextMenu` | context menu of the Windows Explorer |
 | `Aurora.IO.Text` | `ILineSource`, `IndexedTextFile`, `HexFile` | lines of files of any size as text or hexadecimal |
 | | `TextFormat` | recognizes the encoding of a text |
@@ -76,7 +79,7 @@ the parts for other systems are not covered by automatic tests yet.
 ## File system
 
 All classes work with the interface `IFileSystem`. `LocalFileSystem` is the implementation for the drives and network paths of the
-operating system. Other implementations can offer archives or servers to the same classes.
+operating system, `ZipFileSystem` adds ZIP archives. Other implementations can offer servers to the same classes.
 
 ### Listing and changing files
 
@@ -122,7 +125,7 @@ Members of `IFileSystem`. Paths are absolute, problems are reported with the exc
 | `DeleteFile(path)` | deletes a file or a link to a file |
 | `DeleteDirectory(path)` | deletes an empty directory or a link, never the content |
 | `Move(source, target, overwrite)` | moves or renames within a volume |
-| `OpenRead(path)`, `CreateFile(path)` | streams; `CreateFile` fails if the file exists |
+| `OpenRead(path)`, `CreateFile(path)` | streams; `CreateFile` fails if the file exists. Depending on the file system the stream can only be read forward |
 | `SetMetadata(path, source)` | transfers time, attributes and, on Unix from .NET 7 on, the access rights |
 | `ClearReadOnly(path)` | removes the read only attribute |
 
@@ -374,6 +377,58 @@ Both sides can be on different file systems. Nothing is changed.
 - After a cancellation `Cancelled` is set and the result is incomplete.
 - Links to directories are not followed. Upper and lower case only matter if both file systems distinguish them.
 
+### ZIP archives
+
+`ZipFileSystem` shows archives of another file system as directories. All other classes work with it too: copying, searching, comparing.
+
+```csharp
+ZipFileSystem fileSystem = new(new LocalFileSystem());
+foreach (FileSystemEntry entry in fileSystem.List(@"C:\Data\photos.zip"))
+    Console.WriteLine($"{entry.Name} {entry.Length}");
+
+// copies a directory out of the archive
+FileOperationResult result = new FileOperation(FileOperationType.Copy, fileSystem, fileSystem,
+                                               [new FileOperationItem(@"C:\Data\photos.zip\2026", @"C:\Data\2026")]).Run();
+```
+
+- The archive itself is still a file: `GetEntry("photos.zip")` returns a file, but `List` shows its content. A directory with the name
+  `photos.zip` is a normal directory.
+- `Extensions` are the extensions of files that are archives, by default only `.zip`. `IsArchiveName(name)` checks a name.
+- `GetArchive(directory)` is the archive of a directory, also for the archive itself; null for other directories. `IsInArchive(path)` is
+  false for the archive itself.
+- **Archives can only be read.** Changes throw a `NotSupportedException`.
+- **Names are made safe.** Archives can contain names like `..\..\file` or `C:\file`. They stay below the target directory: `..` becomes `__`,
+  characters that are not allowed become `_`. Names that are used twice get a number.
+- The length and (not in .NET Framework) the checksum are verified at the end of each file. A damaged file throws an `IOException`.
+- Names without the mark for UTF-8 are read as UTF-8 if possible, otherwise with the code page of DOS.
+- In Windows, files copied out of an archive from the internet are marked as files from the internet too (not in .NET Framework).
+- The streams of `OpenRead` can only be read from the beginning to the end. An archive stays open for about 2 seconds after it was read.
+
+`ZipCreator` packs files and directories into a new archive:
+
+```csharp
+IFileSystem fileSystem = new LocalFileSystem();
+ZipCreator creator = new(fileSystem, [@"C:\Data\photos", @"C:\Data\report.txt"], fileSystem, @"C:\Data\backup.zip")
+{
+    ProgressChanged = p => Console.WriteLine($"{p.Fraction:P0} {p.CurrentFile}")
+};
+FileOperationResult result = creator.Run();
+foreach (string error in result.Errors)
+    Console.WriteLine(error);
+```
+
+- `Archive` is written under a temporary name first. If it fails or is cancelled, no incomplete archive is left and an existing one is
+  unchanged.
+- An existing archive is an error, with `Overwrite` it is replaced completely. Files cannot be added to an archive.
+- `Level` is the compression level.
+- Files that cannot be opened are left out and listed in `Errors`; `Ask` can decide `Retry`, `Skip` or `Cancel`. If reading fails in the middle
+  of a file, no archive is created.
+- Links to directories are not followed, they are listed in `Errors`.
+- The first and the last possible time in an archive are 1980 and 2107, the accuracy is 2 seconds.
+
+`FileOperation` and `ZipCreator` have the common interface `IFileOperation` with `Ask`, `ProgressChanged`, `Pause()`, `Resume()`, `IsPaused` and
+`Run()`.
+
 ### Context menu of the Explorer
 
 The complete menu with the commands of other programs. Use it in the thread of the user interface (STA):
@@ -582,6 +637,8 @@ camera of a photo. Each one has `PropertyName`, `PropertyKey`, `PropertyValue` a
 
 ## Known limitations
 
+- `ZipFileSystem` cannot read encrypted files and does not open archives in archives. Symbolic links in an archive are shown as files, access
+  rights of Unix are not transferred when files are copied out of it.
 - Alternate data streams of NTFS, for example the mark of files from the internet, are not copied.
 - `CopyDirectoryLink` may need special rights in Windows, because it creates symbolic links.
 - A search text at the border of a divided line (longer than 8192 bytes) is not found by `Find`. `FileSearch` does not have this limit.

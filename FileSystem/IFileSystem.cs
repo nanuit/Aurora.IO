@@ -47,6 +47,7 @@ namespace Aurora.IO.FileSystem
         /// <param name="overwrite">replace an existing file</param>
         void Move(FileSystemEntry source, string target, bool overwrite);
 
+        /// <summary>depending on the file system the stream can only be read from the beginning to the end</summary>
         Stream OpenRead(string path);
 
         /// <summary>creates a new file, fails if it exists</summary>

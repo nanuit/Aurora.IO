@@ -140,15 +140,26 @@ namespace Aurora.IO.FileSystem
         {
             StringComparison comparison = m_Options.MatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
             string text = m_Options.Text;
-            using (Stream stream = m_FileSystem.OpenRead(path))
+            TextFormat format;
+            Stream stream = m_FileSystem.OpenRead(path);
+            try
             {
                 byte[] beginning = new byte[c_TextBlock];
                 int count = 0;
                 int read;
                 while (count < beginning.Length && (read = stream.Read(beginning, count, beginning.Length - count)) > 0)
                     count += read;
-                TextFormat format = TextFormat.Detect(beginning, count, count == beginning.Length);
-                stream.Position = format.PreambleLength;
+                format = TextFormat.Detect(beginning, count, count == beginning.Length);
+                if (stream.CanSeek)
+                    stream.Position = format.PreambleLength;
+                else
+                {
+                    // files of an archive: begin again
+                    stream.Dispose();
+                    stream = m_FileSystem.OpenRead(path);
+                    for (int rest = format.PreambleLength; rest > 0 && (read = stream.Read(beginning, 0, rest)) > 0;)
+                        rest -= read;
+                }
                 using (StreamReader reader = new StreamReader(stream, format.Encoding, false, c_TextBlock))
                 {
                     // a match may be divided between two blocks
@@ -166,6 +177,10 @@ namespace Aurora.IO.FileSystem
                         length = rest;
                     }
                 }
+            }
+            finally
+            {
+                stream.Dispose();
             }
             return false;
         }
