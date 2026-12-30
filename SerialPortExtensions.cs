@@ -10,7 +10,6 @@ namespace Aurora.IO
         {
             var bytesToRead = count;
             var temp = new byte[count];
-            Console.WriteLine($"Read:{bytesToRead}:{serialPort.BytesToRead}");
             while (bytesToRead > 0 && serialPort.BytesToRead > 0)
             {
                 var readBytes = await serialPort.BaseStream.ReadAsync(temp, 0, bytesToRead);

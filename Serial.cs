@@ -186,31 +186,51 @@ namespace Aurora.IO
 
         private void SerialPortOnDataReceived(object sender, SerialDataReceivedEventArgs serialDataReceivedEventArgs)
         {
-            string receivedString = string.Empty;
+            using (MemoryStream received = new MemoryStream())
+            {
+                try
+                {
+                    SerialPort sp = (SerialPort) sender;
+                    if (LineSeparator.Length == 0)
+                        Thread.Sleep(LineTimeout);
+
+                    do
+                    {
+                        byte[] readbuffer = new byte[sp.BytesToRead];
+                        int read = sp.Read(readbuffer, 0, readbuffer.Length);
+                        received.Write(readbuffer, 0, read);
+                    } while (sp.BytesToRead > 0);
+                }
+                catch (Exception ex)
+                {
+                    m_Log.Error(ex, "error reading com {0}", ex);
+                }
+                // also the data that was received before an error
+                ProcessReceivedData(received.ToArray());
+            }
+        }
+
+        /// <summary>
+        /// reports the bytes and passes them to the receiver thread, which separates the lines
+        /// </summary>
+        private void ProcessReceivedData(byte[] data)
+        {
+            if (m_Disposed || data.Length == 0)
+                return;
+            m_LogRaw.Trace(BitConverter.ToString(data));
             try
             {
-                SerialPort sp = (SerialPort) sender;
-                if (LineSeparator.Length == 0)
-                    Thread.Sleep(LineTimeout);
-                
-                do
-                {
-                    int bytesToRead = sp.BytesToRead;
-                    byte[] readbuffer = new byte[bytesToRead];
-                    var read = sp.Read(readbuffer, 0, bytesToRead);
-                    m_LogRaw.Trace(BitConverter.ToString(readbuffer));
-                    receivedString += System.Text.Encoding.Default.GetString(readbuffer);
-
-                } while (sp.BytesToRead > 0);
+                OnDataReceived(data);
             }
             catch (Exception ex)
             {
-                m_Log.Error(ex, "error reading com {0}", ex);
+                // an error in a handler must not lose the lines
+                OnError(ex.Message);
             }
-            
+
             try
             {
-                m_ReceiverQueue.Add(receivedString);
+                m_ReceiverQueue.Add(System.Text.Encoding.Default.GetString(data));
             }
             catch (InvalidOperationException)
             {
@@ -297,7 +317,7 @@ namespace Aurora.IO
 
         public delegate void LineReceivedHandler(string line);
 
-        public delegate void DataReceivedHandler(byte[] bata);
+        public delegate void DataReceivedHandler(byte[] data);
 
         public delegate void ConnectionEstablishedHandler(string comPort, int baudRate);
 
@@ -310,6 +330,9 @@ namespace Aurora.IO
         public event ConnectionLostHandler? ConnectionLost;
         public event ConnectionEstablishedHandler? ConnectionEstablished;
         public event LineReceivedHandler? LinesReceived;
+        /// <summary>
+        /// all received bytes as they arrive, before they are separated into lines
+        /// </summary>
         public event DataReceivedHandler? DataReceived;
         public event DataSentHandler? DataSent;
         public event ErrorHandler? Error;

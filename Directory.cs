@@ -37,7 +37,8 @@ namespace Aurora.IO
             return (retVal);
         }
         /// <summary>
-        /// Ensure the existence of a sub directory <paramref name="subDirectory" />  in the directory <paramref name="directory"/>
+        /// Ensure the existence of a sub directory <paramref name="subDirectory" />  in the directory <paramref name="directory"/>.
+        /// If the directory already is this sub directory, it is not added again
         /// </summary>
         /// <param name="directory">directory to be checked for subdirectory and created if not exists</param>
         /// <param name="subDirectory"></param>
@@ -47,7 +48,11 @@ namespace Aurora.IO
             string retVal = string.Empty;
             if (!string.IsNullOrEmpty(directory) && !string.IsNullOrEmpty(subDirectory))
             {
-                if (!directory.EndsWith(subDirectory, StringComparison.InvariantCultureIgnoreCase))
+                string trimmed = Normalize(directory);
+                // complete names are compared: "mydata" is not the directory "data"
+                if (trimmed.EndsWith("/" + Normalize(subDirectory), StringComparison.InvariantCultureIgnoreCase))
+                    directory = directory.Substring(0, trimmed.Length);
+                else
                     directory = System.IO.Path.Combine(directory, subDirectory);
                 EnsureDirectory(directory);
                 retVal = directory;
@@ -55,5 +60,7 @@ namespace Aurora.IO
             return (retVal);
         }
 
+        /// <summary>slashes and none at the end, the length of the rest stays the same</summary>
+        private static string Normalize(string path) => path.Replace('\\', '/').TrimEnd('/');
     }
 }
