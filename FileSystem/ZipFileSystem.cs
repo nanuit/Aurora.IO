@@ -164,7 +164,16 @@ namespace Aurora.IO.FileSystem
                 m_IdleReaders.Clear();
             }
             foreach (Reader reader in readers)
-                reader.Dispose();
+            {
+                try
+                {
+                    reader.Dispose();
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ObjectDisposedException)
+                {
+                    // The connection to the archive is gone, it was only read. An exception in the timer would end the program.
+                }
+            }
         }
 
         private static ZipIndex.Node FindDirectory(ZipIndex index, Location location)

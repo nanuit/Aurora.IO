@@ -273,29 +273,61 @@ namespace Aurora.IO.FileSystem
         {
 #if NET6_0_OR_GREATER
             string gio = FindGio() ?? throw new IOException("No recycle bin: the program gio is not installed");
-            foreach (string file in files)
+            // several files at once are much faster
+            for (int start = 0; start < files.Count; start += c_UnixFiles)
             {
-                ProcessStartInfo start = new ProcessStartInfo(gio) { RedirectStandardError = true, UseShellExecute = false };
-                start.ArgumentList.Add("trash");
-                start.ArgumentList.Add("--");
-                start.ArgumentList.Add(file);
-                using (Process process = Process.Start(start) ?? throw new IOException("gio could not be started"))
+                List<string> part = files.GetRange(start, System.Math.Min(c_UnixFiles, files.Count - start));
+                HashSet<string> existing = new HashSet<string>(part.Where(ExistsUnix));
+                if (existing.Count > 1)
+                    ExecuteGio(gio, existing);
+                // decide for each of the remaining files, also the ones that never existed
+                foreach (string file in part)
                 {
-                    string error = process.StandardError.ReadToEnd();
-                    process.WaitForExit();
-                    if (process.ExitCode == 0)
+                    if (existing.Count > 1 && existing.Contains(file) && !ExistsUnix(file))
                         continue;
-                    // gio never deletes permanently: "Trashing on system internal mounts is not supported"
-                    if (error.IndexOf("not supported", StringComparison.OrdinalIgnoreCase) >= 0)
+                    string? error = ExecuteGio(gio, new[] { file });
+                    if (error == null)
+                        continue;
+                    // gio never deletes permanently: "Trashing on system internal mounts is not supported", "Unable to find or
+                    // create trash directory"
+                    if (error.IndexOf("not supported", StringComparison.OrdinalIgnoreCase) >= 0 || error.IndexOf("trash directory", StringComparison.OrdinalIgnoreCase) >= 0)
                         result.NotRecyclable.Add(file);
                     else
-                        result.Errors.Add(error.Trim());
+                        result.Errors.Add(error);
                 }
             }
 #else
             throw new PlatformNotSupportedException();
 #endif
         }
+
+#if NET6_0_OR_GREATER
+        private const int c_UnixFiles = 200;
+
+        /// <returns>the message of an error, null if everything was moved</returns>
+        private static string? ExecuteGio(string gio, IEnumerable<string> files)
+        {
+            ProcessStartInfo start = new ProcessStartInfo(gio) { RedirectStandardError = true, UseShellExecute = false };
+            // the kind of an error is only recognizable by its text
+            start.Environment["LC_ALL"] = "C.UTF-8";
+            start.Environment.Remove("LANGUAGE");
+            // only local files: no services in the background
+            start.Environment["GIO_USE_VFS"] = "local";
+            start.ArgumentList.Add("trash");
+            start.ArgumentList.Add("--");
+            foreach (string file in files)
+                start.ArgumentList.Add(file);
+            using (Process process = Process.Start(start) ?? throw new IOException("gio could not be started"))
+            {
+                string error = process.StandardError.ReadToEnd().Trim();
+                process.WaitForExit();
+                return process.ExitCode == 0 ? null : error.Length > 0 ? error : "gio reported an error without a reason";
+            }
+        }
+
+        /// <summary>also true for links without a target</summary>
+        private static bool ExistsUnix(string path) => Exists(path) || new FileInfo(path).LinkTarget != null;
+#endif
 
         private static string? FindGio()
         {

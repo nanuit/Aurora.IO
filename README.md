@@ -214,6 +214,8 @@ if (RecycleBin.IsSupported)
 there without a question. `RecycleBin` prevents this: such files stay where they are and are listed in `NotRecyclable`. Ask the user and
 delete them with `FileOperation.Delete` if this is wanted.
 
+In Linux the trash of the desktop is used (KDE, GNOME) with the program `gio` of GLib. `IsSupported` is false if it is not installed.
+
 A file that cannot be deleted, for example because another program uses it, is listed in `Errors`. The other files are deleted anyway.
 
 ### File name masks
