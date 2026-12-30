@@ -20,6 +20,7 @@ Targets: .NET Framework 4.8 and .NET 6 to 10. License: GPL-3.0-or-later.
   - [Searching files](#searching-files)
   - [Finding duplicates](#finding-duplicates)
   - [Renaming several files](#renaming-several-files)
+  - [Comparing directories](#comparing-directories)
   - [Context menu of the Explorer](#context-menu-of-the-explorer)
 - [Texts of any size](#texts-of-any-size)
 - [Directories and paths](#directories-and-paths)
@@ -42,6 +43,7 @@ Targets: .NET Framework 4.8 and .NET 6 to 10. License: GPL-3.0-or-later.
 | | `FileSearch` | finds files by name, content, size, time and attributes |
 | | `DuplicateFinder` | finds files with the same name, size or content |
 | | `RenameRules`, `MultiRename` | renames several files with placeholders |
+| | `DirectoryComparer` | finds the differences of two directories |
 | | `ShellContextMenu` | context menu of the Windows Explorer |
 | `Aurora.IO.Text` | `ILineSource`, `IndexedTextFile`, `HexFile` | lines of files of any size as text or hexadecimal |
 | | `TextFormat` | recognizes the encoding of a text |
@@ -329,6 +331,49 @@ if (items.All(i => i.Problem == null))
 
 All files have to be in the same directory.
 
+### Comparing directories
+
+```csharp
+IFileSystem fileSystem = new LocalFileSystem();
+DirectoryComparer comparer = new(fileSystem, fileSystem, new DirectoryCompareOptions { ExcludedDirectories = "bin;obj;.git" })
+{
+    Found = d =>
+    {
+        if (d.Kind != DifferenceKind.Equal)
+            Console.WriteLine($"{d.RelativePath}: {d.Kind}, {d.Left?.Length} / {d.Right?.Length} bytes");
+    }
+};
+DirectoryCompareResult result = comparer.Run(@"C:\Data", @"E:\Backup");
+Console.WriteLine($"{result.DirectoriesCompared} directories compared, {result.Errors.Count} errors");
+```
+
+Both sides can be on different file systems. Nothing is changed.
+
+| `DifferenceKind` | Meaning |
+|---|---|
+| `Equal` | same size and time, or same content |
+| `LeftOnly`, `RightOnly` | exists only on this side |
+| `LeftNewer`, `RightNewer` | different, this side was changed later |
+| `Different` | different with the same time, or a file on one side and a directory on the other one |
+
+| Option | Default | Meaning |
+|---|---|---|
+| `SubDirectories` | `true` | also compares the directories below |
+| `Pattern` | all | [file name masks](#file-name-masks); with a mask directories are not reported, only files |
+| `ExcludedDirectories` | none | masks of directories that are left out |
+| `CompareContent` | `false` | compares the bytes of files with the same size, their time does not matter |
+| `IgnoreTime` | `false` | files with the same size are equal |
+| `TimeTolerance` | 2 seconds | FAT drives (USB sticks) store the time in steps of 2 seconds |
+
+- `Found` is called for each `DirectoryDifference`, also for equal files, but not for equal directories. `IsDirectory` is set for directories.
+- A directory that exists only on one side is reported, and also everything in it.
+- `DirectoryChanged` has the relative path of the directory that is compared now.
+- Without `CompareContent` a changed file with the same size and time is not recognized.
+- `Errors` lists what could not be read. It is not part of the differences, because nothing is known about it: check `Errors` before you
+  delete or copy something because of the result.
+- After a cancellation `Cancelled` is set and the result is incomplete.
+- Links to directories are not followed. Upper and lower case only matter if both file systems distinguish them.
+
 ### Context menu of the Explorer
 
 The complete menu with the commands of other programs. Use it in the thread of the user interface (STA):
@@ -528,7 +573,7 @@ camera of a photo. Each one has `PropertyName`, `PropertyKey`, `PropertyValue` a
 - The methods of the file system classes block. Call them from a background thread in programs with a user interface.
 - Callbacks (`Ask`, `ProgressChanged`, `Found`, `DirectoryChanged`, `Progress`) run on the thread of the operation, not on the one of the
   user interface.
-- An instance of `FileOperation`, `FileSearch` or `DuplicateFinder` is for one thread. Only `Pause`, `Resume` and the cancellation can be
+- An instance of `FileOperation`, `FileSearch`, `DuplicateFinder` or `DirectoryComparer` is for one thread. Only `Pause`, `Resume` and the cancellation can be
   used from others.
 - `LocalFileSystem`, `IndexedTextFile` and `HexFile` can be used from several threads.
 - Problems with single files do not end an operation. They are part of the result: `Errors`.

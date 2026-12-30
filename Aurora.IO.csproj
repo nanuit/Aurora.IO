@@ -5,7 +5,7 @@
 		<AssemblyName>Aurora.IO</AssemblyName>
 		<RootNamespace>Aurora.IO</RootNamespace>
 		<GeneratePackageOnBuild>True</GeneratePackageOnBuild>
-		<VersionPrefix>1.0.17</VersionPrefix>
+		<VersionPrefix>1.0.18</VersionPrefix>
 		<PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
     <PackageRequireLicenseAcceptance>False</PackageRequireLicenseAcceptance>
 		<ImplicitUsings>disable</ImplicitUsings>
@@ -14,7 +14,7 @@
 		<Copyright>Nanuit(c) 2022</Copyright>
 		<PackageIcon>nuget.png</PackageIcon>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
-		<PackageReleaseNotes>FileSystem: file system abstraction, copy, move and delete with progress and questions, recycle bin, file name masks, context menu of the Explorer, file search, duplicates, renaming of several files; Text: lines and hexadecimal view of files of any size; Serial raises DataReceived, EnsureSubDirectory compares complete names</PackageReleaseNotes>
+		<PackageReleaseNotes>FileSystem: file system abstraction, copy, move and delete with progress and questions, recycle bin, file name masks, context menu of the Explorer, file search, duplicates, renaming of several files, comparison of directories; Text: lines and hexadecimal view of files of any size; Serial raises DataReceived, EnsureSubDirectory compares complete names</PackageReleaseNotes>
 		<UseWindowsForms>false</UseWindowsForms>
 		<UseWpf>false</UseWpf>
 		<GenerateDocumentationFile>true</GenerateDocumentationFile>
