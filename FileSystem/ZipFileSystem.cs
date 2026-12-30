@@ -16,7 +16,7 @@ namespace Aurora.IO.FileSystem
     {
         #region Private Members
         private const int c_Indexes = 4;
-        private const int c_IdleTime = 2000;
+        private const int c_IdleTime = 300;
         private const string c_Zone = ":Zone.Identifier";
         private readonly IFileSystem m_FileSystem;
         private readonly object m_SyncObject = new object();
@@ -268,7 +268,8 @@ namespace Aurora.IO.FileSystem
         public void DeleteFile(string path)
         {
             CheckWritable(path);
-            CloseIdleReaders();
+            if (IsArchiveName(path))
+                CloseIdleReaders();
             m_FileSystem.DeleteFile(path);
         }
 
@@ -282,8 +283,10 @@ namespace Aurora.IO.FileSystem
         {
             CheckWritable(source.FullPath);
             CheckWritable(target);
-            // an open archive could not be replaced
-            CloseIdleReaders();
+            // An open archive could not be replaced, a directory can contain one. Not for other files: while they are copied out of
+            // an archive, it would be opened again for each of them.
+            if (source.IsDirectory || IsArchiveName(source.FullPath) || IsArchiveName(target))
+                CloseIdleReaders();
             m_FileSystem.Move(source, target, overwrite);
         }
 

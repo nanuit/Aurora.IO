@@ -161,7 +161,7 @@ FileOperationResult deleted = FileOperation.Delete(new LocalFileSystem(), [@"C:\
 
 **What it guarantees**
 
-- A file is written under a temporary name (`~….part`) first. If the copy is cancelled or fails, an existing target file is unchanged
+- A file is written under a temporary name (`….part`) first. If the copy is cancelled or fails, an existing target file is unchanged
   and the temporary file is removed.
 - When files are moved to another volume, the source is only deleted after its copy is complete.
 - Nothing is overwritten without an answer: without `Ask` existing files are skipped.
@@ -402,7 +402,7 @@ FileOperationResult result = new FileOperation(FileOperationType.Copy, fileSyste
 - The length and (not in .NET Framework) the checksum are verified at the end of each file. A damaged file throws an `IOException`.
 - Names without the mark for UTF-8 are read as UTF-8 if possible, otherwise with the code page of DOS.
 - In Windows, files copied out of an archive from the internet are marked as files from the internet too (not in .NET Framework).
-- The streams of `OpenRead` can only be read from the beginning to the end. An archive stays open for about 2 seconds after it was read.
+- The streams of `OpenRead` can only be read from the beginning to the end. An archive stays open for a moment (0.3 seconds) after it was read.
 
 `ZipCreator` packs files and directories into a new archive:
 

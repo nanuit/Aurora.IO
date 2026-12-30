@@ -146,7 +146,7 @@ namespace Aurora.IO.FileSystem
         {
             string directory = m_Target.GetParent(Archive) ?? throw new IOException("the name is missing");
             m_Target.CreateDirectory(directory);
-            string temporary = m_Target.Combine(directory, $"~{Guid.NewGuid():N}.part");
+            string temporary = m_Target.Combine(directory, $"{Guid.NewGuid():N}.part");
             bool created = false;
             bool finished = false;
             try

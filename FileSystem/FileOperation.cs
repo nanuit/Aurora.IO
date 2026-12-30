@@ -286,7 +286,7 @@ namespace Aurora.IO.FileSystem
 
         private void CopyContent(FileSystemEntry source, string target, bool overwrite)
         {
-            string temporary = m_Target.Combine(ParentOf(m_Target, target), $"~{Guid.NewGuid():N}.part");
+            string temporary = m_Target.Combine(ParentOf(m_Target, target), $"{Guid.NewGuid():N}.part");
             long bytesBefore = m_Progress.BytesDone;
             bool finished = false;
             bool created = false;
