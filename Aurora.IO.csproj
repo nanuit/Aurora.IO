@@ -5,7 +5,7 @@
 		<AssemblyName>Aurora.IO</AssemblyName>
 		<RootNamespace>Aurora.IO</RootNamespace>
 		<GeneratePackageOnBuild>True</GeneratePackageOnBuild>
-		<VersionPrefix>1.0.15</VersionPrefix>
+		<VersionPrefix>1.0.16</VersionPrefix>
 		<PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
     <PackageRequireLicenseAcceptance>False</PackageRequireLicenseAcceptance>
 		<ImplicitUsings>disable</ImplicitUsings>
@@ -13,7 +13,7 @@
 		<Description>classes supporting IO operations</Description>
 		<Copyright>Nanuit(c) 2022</Copyright>
 		<PackageIcon>nuget.png</PackageIcon>
-		<PackageReleaseNotes>FileSystem: file system abstraction, copy, move and delete with progress and questions, recycle bin, file name masks, context menu of the Explorer</PackageReleaseNotes>
+		<PackageReleaseNotes>FileSystem: file system abstraction, copy, move and delete with progress and questions, recycle bin, file name masks, context menu of the Explorer, file search, duplicates; Text: lines and hexadecimal view of files of any size</PackageReleaseNotes>
 		<UseWindowsForms>false</UseWindowsForms>
 		<UseWpf>false</UseWpf>
 		<GenerateDocumentationFile>true</GenerateDocumentationFile>
