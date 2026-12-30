@@ -1,0 +1,60 @@
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+
+namespace Aurora.IO.FileSystem
+{
+    /// <summary>
+    /// Access to files and directories independent of their location. Paths are absolute. Problems are reported with the
+    /// exceptions of System.IO. All methods block, they are meant to be called from a background thread.
+    /// </summary>
+    public interface IFileSystem
+    {
+        /// <summary>true if upper and lower case names are different files</summary>
+        bool IsCaseSensitive { get; }
+
+        /// <summary>drives or mount points that are ready to use</summary>
+        IReadOnlyList<FileSystemRoot> GetRoots();
+
+        /// <summary>content of a directory in no particular order</summary>
+        IReadOnlyList<FileSystemEntry> List(string path, CancellationToken token = default);
+
+        /// <summary>information about a file, directory or link; null if it does not exist</summary>
+        FileSystemEntry? GetEntry(string path);
+
+        /// <summary>null for a root</summary>
+        string? GetParent(string path);
+        string GetName(string path);
+        string Combine(string directory, string name);
+
+        /// <summary>path without links, to recognize the same location behind different paths</summary>
+        string GetRealPath(string path);
+
+        /// <summary>true if an entry can be moved between the directories without copying its content</summary>
+        bool IsSameVolume(string directory1, string directory2);
+
+        void CreateDirectory(string path);
+
+        /// <summary>recreates the directory link <paramref name="source"/> at another location</summary>
+        void CopyDirectoryLink(string source, string target);
+
+        void DeleteFile(string path);
+
+        /// <summary>deletes an empty directory or a link to a directory, never the content</summary>
+        void DeleteDirectory(string path);
+
+        /// <summary>moves or renames within a volume</summary>
+        /// <param name="overwrite">replace an existing file</param>
+        void Move(FileSystemEntry source, string target, bool overwrite);
+
+        Stream OpenRead(string path);
+
+        /// <summary>creates a new file, fails if it exists</summary>
+        Stream CreateFile(string path);
+
+        /// <summary>transfers time, attributes and (on Unix) the access rights to an existing file or directory</summary>
+        void SetMetadata(string path, FileSystemEntry source);
+
+        void ClearReadOnly(string path);
+    }
+}

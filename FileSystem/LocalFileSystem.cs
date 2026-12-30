@@ -1,0 +1,324 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
+
+namespace Aurora.IO.FileSystem
+{
+    /// <summary>
+    /// the drives of this computer and network paths of the operating system
+    /// </summary>
+    public class LocalFileSystem : IFileSystem
+    {
+        private static readonly bool s_IsWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        private const int c_BufferSize = 4096;
+
+        public bool IsCaseSensitive => !s_IsWindows && !RuntimeInformation.IsOSPlatform(OSPlatform.OSX);
+
+        #region Query
+        public IReadOnlyList<FileSystemRoot> GetRoots()
+        {
+            List<FileSystemRoot> roots = new List<FileSystemRoot>();
+            foreach (DriveInfo drive in DriveInfo.GetDrives())
+            {
+                try
+                {
+                    if (!drive.IsReady || !s_IsWindows && !IsUserMount(drive))
+                        continue;
+                    string path = drive.RootDirectory.FullName;
+                    roots.Add(new FileSystemRoot(path, s_IsWindows ? path.TrimEnd('\\') : path, s_IsWindows ? drive.VolumeLabel : string.Empty,
+                                                 drive.TotalSize, drive.AvailableFreeSpace));
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    // removed in the meantime or locked: not usable
+                }
+            }
+            return roots;
+        }
+
+        /// <summary>Unix reports every pseudo file system as a drive</summary>
+        private static bool IsUserMount(DriveInfo drive)
+        {
+            string path = drive.RootDirectory.FullName;
+            if (path == "/")
+                return true;
+            if (drive.DriveType != DriveType.Fixed && drive.DriveType != DriveType.Removable && drive.DriveType != DriveType.Network && drive.DriveType != DriveType.CDRom)
+                return false;
+            string[] system = { "/proc", "/sys", "/dev", "/run/", "/snap", "/boot", "/var/lib", "/etc" };
+            return path.StartsWith("/run/media/", StringComparison.Ordinal) || !system.Any(s => path.StartsWith(s, StringComparison.Ordinal));
+        }
+
+        public IReadOnlyList<FileSystemEntry> List(string path, CancellationToken token = default)
+        {
+            List<FileSystemEntry> entries = new List<FileSystemEntry>();
+            foreach (FileSystemInfo info in new DirectoryInfo(path).EnumerateFileSystemInfos())
+            {
+                token.ThrowIfCancellationRequested();
+                FileSystemEntry? entry = CreateEntry(info);
+                if (entry != null)
+                    entries.Add(entry);
+            }
+            return entries;
+        }
+
+        public FileSystemEntry? GetEntry(string path)
+        {
+            FileAttributes attributes;
+            try
+            {
+                attributes = File.GetAttributes(path);
+            }
+            catch (FileNotFoundException)
+            {
+                return null;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return null;
+            }
+            return CreateEntry((attributes & FileAttributes.Directory) != 0 ? (FileSystemInfo)new DirectoryInfo(path) : new FileInfo(path));
+        }
+
+        private static FileSystemEntry? CreateEntry(FileSystemInfo info)
+        {
+            try
+            {
+                FileAttributes attributes = info.Attributes;
+                // deleted since it was listed
+                if ((int)attributes == -1)
+                    return null;
+                bool isDirectory = (attributes & FileAttributes.Directory) != 0;
+                bool isLink = (attributes & FileAttributes.ReparsePoint) != 0 && IsLink(info.FullName);
+                return new FileSystemEntry(info.Name, info.FullName, isDirectory, info is FileInfo file ? file.Length : 0, info.LastWriteTimeUtc, attributes, isLink);
+            }
+            catch (FileNotFoundException)
+            {
+                return null;
+            }
+        }
+
+        public string? GetParent(string path) => Path.GetDirectoryName(TrimSeparator(path));
+
+        public string GetName(string path)
+        {
+            string name = Path.GetFileName(TrimSeparator(path));
+            return name.Length > 0 ? name : path;
+        }
+
+        public string Combine(string directory, string name) => Path.Combine(directory, name);
+
+        private static string TrimSeparator(string path)
+        {
+            string root = Path.GetPathRoot(path) ?? string.Empty;
+            return path.Length > root.Length ? path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) : path;
+        }
+
+        public string GetRealPath(string path)
+        {
+            path = TrimSeparator(Path.GetFullPath(path));
+            // the location may not exist yet: resolve the part that does
+            string rest = string.Empty;
+            string? existing = path;
+            while (existing != null && !System.IO.Directory.Exists(existing) && !File.Exists(existing))
+            {
+                rest = Path.Combine(Path.GetFileName(existing), rest);
+                existing = Path.GetDirectoryName(existing);
+            }
+            if (existing == null)
+                return path;
+            string real = s_IsWindows ? NativeMethods.GetFinalPath(existing) ?? existing : ResolveUnixPath(existing);
+            return rest.Length == 0 ? real : TrimSeparator(Path.Combine(real, rest));
+        }
+
+        private static string ResolveUnixPath(string path)
+        {
+#if NET6_0_OR_GREATER
+            string resolved = "/";
+            foreach (string part in path.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                resolved = Path.Combine(resolved, part);
+                if (new FileInfo(resolved).ResolveLinkTarget(true) is { } target)
+                    resolved = target.FullName;
+            }
+            return resolved;
+#else
+            return path;
+#endif
+        }
+
+        public bool IsSameVolume(string directory1, string directory2)
+        {
+            return string.Equals(GetVolume(GetRealPath(directory1)), GetVolume(GetRealPath(directory2)),
+                                 IsCaseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string GetVolume(string path)
+        {
+            if (s_IsWindows)
+                return NativeMethods.GetVolumeRoot(path) ?? Path.GetPathRoot(path) ?? path;
+            string best = "/";
+            foreach (DriveInfo drive in DriveInfo.GetDrives())
+            {
+                string mount = drive.Name.TrimEnd('/');
+                if (mount.Length > best.Length && (path == mount || path.StartsWith(mount + "/", StringComparison.Ordinal)))
+                    best = mount;
+            }
+            return best;
+        }
+
+        private static bool IsLink(string path)
+        {
+            // cloud files (OneDrive) are reparse points too, but no links
+            return !s_IsWindows || NativeMethods.IsNameSurrogate(path);
+        }
+        #endregion
+        #region Change
+        public void CreateDirectory(string path) => System.IO.Directory.CreateDirectory(path);
+
+        public void CopyDirectoryLink(string source, string target)
+        {
+#if NET6_0_OR_GREATER
+            string? linkTarget = new DirectoryInfo(source).LinkTarget;
+            if (linkTarget == null)
+                throw new IOException($"The target of the link {source} cannot be read");
+            System.IO.Directory.CreateSymbolicLink(target, linkTarget);
+#else
+            throw new IOException($"The directory link {source} cannot be copied");
+#endif
+        }
+
+        public void DeleteFile(string path) => File.Delete(path);
+
+        public void DeleteDirectory(string path) => System.IO.Directory.Delete(path, false);
+
+        public void Move(FileSystemEntry source, string target, bool overwrite)
+        {
+            if (source.IsDirectory)
+                System.IO.Directory.Move(source.FullPath, target);
+            else
+            {
+#if NET6_0_OR_GREATER
+                File.Move(source.FullPath, target, overwrite);
+#else
+                if (overwrite && File.Exists(target))
+                    File.Replace(source.FullPath, target, null);
+                else
+                    File.Move(source.FullPath, target);
+#endif
+            }
+        }
+
+        public Stream OpenRead(string path)
+        {
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, c_BufferSize, FileOptions.SequentialScan);
+        }
+
+        public Stream CreateFile(string path)
+        {
+            return new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, c_BufferSize, FileOptions.SequentialScan);
+        }
+
+        public void SetMetadata(string path, FileSystemEntry source)
+        {
+            if (source.IsDirectory)
+                System.IO.Directory.SetLastWriteTimeUtc(path, source.LastWriteTimeUtc);
+            else
+                File.SetLastWriteTimeUtc(path, source.LastWriteTimeUtc);
+            if (s_IsWindows)
+            {
+                const FileAttributes copied = FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System | FileAttributes.Archive;
+                FileAttributes attributes = File.GetAttributes(path) & ~copied | source.Attributes & copied;
+                File.SetAttributes(path, attributes);
+            }
+#if NET7_0_OR_GREATER
+            // the source may be in another file system
+            else if (!OperatingSystem.IsWindows() && (File.Exists(source.FullPath) || System.IO.Directory.Exists(source.FullPath)))
+                File.SetUnixFileMode(path, File.GetUnixFileMode(source.FullPath));
+#endif
+        }
+
+        public void ClearReadOnly(string path) => File.SetAttributes(path, File.GetAttributes(path) & ~FileAttributes.ReadOnly);
+        #endregion
+
+        private static class NativeMethods
+        {
+            private const uint c_NameSurrogate = 0x20000000;
+            private static readonly IntPtr s_InvalidHandle = new IntPtr(-1);
+
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+            private struct FindData
+            {
+                public uint Attributes;
+                public uint CreationTimeLow, CreationTimeHigh, LastAccessTimeLow, LastAccessTimeHigh, LastWriteTimeLow, LastWriteTimeHigh;
+                public uint FileSizeHigh, FileSizeLow;
+                public uint ReparseTag, Reserved;
+                [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string FileName;
+                [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string AlternateFileName;
+            }
+
+            [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+            private static extern IntPtr FindFirstFileW(string fileName, out FindData data);
+
+            [DllImport("kernel32.dll")]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            private static extern bool FindClose(IntPtr handle);
+
+            [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+            private static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+            [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+            private static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, StringBuilder path, uint size, uint flags);
+
+            [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            private static extern bool GetVolumePathNameW(string fileName, StringBuilder volume, uint size);
+
+            public static bool IsNameSurrogate(string path)
+            {
+                IntPtr handle = FindFirstFileW(ExtendedPath(path), out FindData data);
+                // not readable: treat it as a link, so that nothing behind it is ever deleted
+                if (handle == s_InvalidHandle)
+                    return true;
+                FindClose(handle);
+                return (data.ReparseTag & c_NameSurrogate) != 0;
+            }
+
+            public static string? GetFinalPath(string path)
+            {
+                const uint shareAll = 7, openExisting = 3, backupSemantics = 0x02000000;
+                using (SafeFileHandle handle = CreateFileW(ExtendedPath(path), 0, shareAll, IntPtr.Zero, openExisting, backupSemantics, IntPtr.Zero))
+                {
+                    if (handle.IsInvalid)
+                        return null;
+                    StringBuilder buffer = new StringBuilder(32768);
+                    uint length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, 0);
+                    if (length == 0 || length >= buffer.Capacity)
+                        return null;
+                    string result = buffer.ToString();
+                    if (result.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+                        return @"\\" + result.Substring(8);
+                    return result.StartsWith(@"\\?\", StringComparison.Ordinal) ? result.Substring(4) : result;
+                }
+            }
+
+            /// <summary>drive or folder a volume is mounted at</summary>
+            public static string? GetVolumeRoot(string path)
+            {
+                StringBuilder buffer = new StringBuilder(32768);
+                return GetVolumePathNameW(path, buffer, (uint)buffer.Capacity) ? buffer.ToString() : null;
+            }
+
+            private static string ExtendedPath(string path)
+            {
+                if (path.Length < 248 || path.StartsWith(@"\\?\", StringComparison.Ordinal))
+                    return path;
+                return path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + path.Substring(2) : @"\\?\" + path;
+            }
+        }
+    }
+}
