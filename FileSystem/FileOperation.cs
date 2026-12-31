@@ -294,7 +294,7 @@ namespace Aurora.IO.FileSystem
             {
                 m_Buffer ??= new byte[c_BufferSize];
                 using (Stream input = m_Source.OpenRead(source.FullPath))
-                using (Stream output = m_Target.CreateFile(temporary))
+                using (Stream output = m_Target is ISizedFileSystem sized ? sized.CreateFile(temporary, source.Length) : m_Target.CreateFile(temporary))
                 {
                     created = true;
                     int read;

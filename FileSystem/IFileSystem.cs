@@ -58,4 +58,16 @@ namespace Aurora.IO.FileSystem
 
         void ClearReadOnly(string path);
     }
+
+    /// <summary>
+    /// optional part of a file system that needs the size of a file before its content, for example to send it with HTTP
+    /// </summary>
+    public interface ISizedFileSystem
+    {
+        /// <summary>
+        /// Creates a new file, fails if it exists. If less than <paramref name="length"/> bytes were written when the stream is
+        /// closed, the file is given up.
+        /// </summary>
+        Stream CreateFile(string path, long length);
+    }
 }

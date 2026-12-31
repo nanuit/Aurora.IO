@@ -129,6 +129,9 @@ Members of `IFileSystem`. Paths are absolute, problems are reported with the exc
 | `SetMetadata(path, source)` | transfers time, attributes and, on Unix from .NET 7 on, the access rights |
 | `ClearReadOnly(path)` | removes the read only attribute |
 
+A file system can also implement `ISizedFileSystem`. Its `CreateFile(path, length)` gets the size before the content, for example to send it with
+HTTP; `FileOperation` uses it if it is there. If fewer bytes were written when the stream is closed, the file is given up.
+
 ### Copy, move and delete
 
 `FileOperation` processes files and complete directories. `Run` works on the calling thread, start it in the background:
