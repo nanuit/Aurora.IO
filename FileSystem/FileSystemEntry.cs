@@ -8,7 +8,7 @@ namespace Aurora.IO.FileSystem
     /// </summary>
     public class FileSystemEntry
     {
-        public FileSystemEntry(string name, string fullPath, bool isDirectory, long length, DateTime lastWriteTimeUtc, FileAttributes attributes, bool isLink = false)
+        public FileSystemEntry(string name, string fullPath, bool isDirectory, long length, DateTime lastWriteTimeUtc, FileAttributes attributes, bool isLink = false, int? unixMode = null)
         {
             Name = name;
             FullPath = fullPath;
@@ -17,6 +17,7 @@ namespace Aurora.IO.FileSystem
             LastWriteTimeUtc = lastWriteTimeUtc;
             Attributes = attributes;
             IsLink = isLink;
+            UnixMode = unixMode;
         }
 
         public string Name { get; }
@@ -28,6 +29,8 @@ namespace Aurora.IO.FileSystem
         public FileAttributes Attributes { get; }
         /// <summary>symbolic link, junction or mount point: the content belongs to another location</summary>
         public bool IsLink { get; }
+        /// <summary>access rights of Unix like in chmod, for a link the ones of its target; null if they are not known</summary>
+        public int? UnixMode { get; }
         public bool IsReadOnly => (Attributes & FileAttributes.ReadOnly) != 0;
         public bool IsHidden => (Attributes & FileAttributes.Hidden) != 0;
         public bool IsSystem => (Attributes & FileAttributes.System) != 0;

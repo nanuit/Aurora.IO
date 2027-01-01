@@ -94,12 +94,38 @@ namespace Aurora.IO.FileSystem
                     return null;
                 bool isDirectory = (attributes & FileAttributes.Directory) != 0;
                 bool isLink = (attributes & FileAttributes.ReparsePoint) != 0 && IsLink(info.FullName);
-                return new FileSystemEntry(info.Name, info.FullName, isDirectory, info is FileInfo file ? file.Length : 0, info.LastWriteTimeUtc, attributes, isLink);
+                return new FileSystemEntry(info.Name, info.FullName, isDirectory, info is FileInfo file ? file.Length : 0, info.LastWriteTimeUtc, attributes, isLink, GetUnixMode(info, attributes));
             }
             catch (FileNotFoundException)
             {
                 return null;
             }
+        }
+
+        private static int? GetUnixMode(FileSystemInfo info, FileAttributes attributes)
+        {
+#if NET7_0_OR_GREATER
+            if (OperatingSystem.IsWindows())
+                return null;
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                try
+                {
+                    // the rights of a link itself have no meaning
+                    if (info.ResolveLinkTarget(true) is { Exists: true } target)
+                        return (int)target.UnixFileMode;
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    // the target is not accessible
+                }
+            }
+            // -1: the target of a link is missing
+            int mode = (int)info.UnixFileMode;
+            return mode < 0 ? (int?)null : mode;
+#else
+            return null;
+#endif
         }
 
         public string? GetParent(string path) => Path.GetDirectoryName(TrimSeparator(path));
