@@ -12,7 +12,7 @@ namespace Aurora.IO.FileSystem
     /// Shows ZIP archives of another file system as directories: "C:\Data\photos.zip\2026\a.jpg". The archive itself is still a
     /// file, but its content can be listed. Archives can only be read, <see cref="ZipCreator"/> creates new ones.
     /// </summary>
-    public class ZipFileSystem : IFileSystem, ISizedFileSystem
+    public class ZipFileSystem : IFileSystem, ISizedFileSystem, IDirectFileSystem
     {
         #region Private Members
         private const int c_Indexes = 4;
@@ -303,6 +303,16 @@ namespace Aurora.IO.FileSystem
         {
             CheckWritable(path);
             return m_FileSystem.CreateFile(path);
+        }
+
+        public bool NeedsFinalName(string path) => m_FileSystem is IDirectFileSystem direct && direct.NeedsFinalName(path);
+
+        public Stream CreateDirect(string path, FileSystemEntry source, bool overwrite)
+        {
+            CheckWritable(path);
+            if (IsArchiveName(path))
+                CloseIdleReaders();
+            return ((IDirectFileSystem)m_FileSystem).CreateDirect(path, source, overwrite);
         }
 
         public Stream CreateFile(string path, long length)

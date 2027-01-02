@@ -286,25 +286,22 @@ namespace Aurora.IO.FileSystem
 
         private void CopyContent(FileSystemEntry source, string target, bool overwrite)
         {
+            if (m_Target is IDirectFileSystem direct && direct.NeedsFinalName(target))
+            {
+                CopyDirect(direct, source, target, overwrite);
+                return;
+            }
             string temporary = m_Target.Combine(ParentOf(m_Target, target), $"{Guid.NewGuid():N}.part");
             long bytesBefore = m_Progress.BytesDone;
             bool finished = false;
             bool created = false;
             try
             {
-                m_Buffer ??= new byte[c_BufferSize];
                 using (Stream input = m_Source.OpenRead(source.FullPath))
                 using (Stream output = m_Target is ISizedFileSystem sized ? sized.CreateFile(temporary, source.Length) : m_Target.CreateFile(temporary))
                 {
                     created = true;
-                    int read;
-                    while ((read = input.Read(m_Buffer, 0, m_Buffer.Length)) > 0)
-                    {
-                        CheckPoint();
-                        output.Write(m_Buffer, 0, read);
-                        m_Progress.BytesDone += read;
-                        ReportProgress(false);
-                    }
+                    CopyStream(input, output);
                 }
                 m_Target.SetMetadata(temporary, source);
                 FileSystemEntry entry = m_Target.GetEntry(temporary) ?? throw new FileNotFoundException($"{temporary} disappeared");
@@ -319,6 +316,46 @@ namespace Aurora.IO.FileSystem
                     if (created)
                         RemoveTemporary(temporary);
                 }
+            }
+        }
+
+        /// <summary>writes the file with its final name</summary>
+        private void CopyDirect(IDirectFileSystem direct, FileSystemEntry source, string target, bool overwrite)
+        {
+            long bytesBefore = m_Progress.BytesDone;
+            bool finished = false;
+            bool created = false;
+            try
+            {
+                // first the source: if it cannot be read, an existing target stays as it is
+                using (Stream input = m_Source.OpenRead(source.FullPath))
+                using (Stream output = direct.CreateDirect(target, source, overwrite))
+                {
+                    created = true;
+                    CopyStream(input, output);
+                }
+                finished = true;
+            }
+            finally
+            {
+                if (!finished && created)
+                {
+                    m_Progress.BytesDone = bytesBefore;
+                    RemoveTemporary(target);
+                }
+            }
+        }
+
+        private void CopyStream(Stream input, Stream output)
+        {
+            m_Buffer ??= new byte[c_BufferSize];
+            int read;
+            while ((read = input.Read(m_Buffer, 0, m_Buffer.Length)) > 0)
+            {
+                CheckPoint();
+                output.Write(m_Buffer, 0, read);
+                m_Progress.BytesDone += read;
+                ReportProgress(false);
             }
         }
 

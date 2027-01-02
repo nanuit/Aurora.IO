@@ -60,6 +60,20 @@ namespace Aurora.IO.FileSystem
     }
 
     /// <summary>
+    /// optional part of a file system with folders where a new file must have its final name from the beginning: a program that
+    /// synchronizes them would take a temporary file
+    /// </summary>
+    public interface IDirectFileSystem
+    {
+        /// <summary>false: a temporary file can be used, as usual</summary>
+        bool NeedsFinalName(string path);
+
+        /// <summary>opens a file to write its content; the time of <paramref name="source"/> is transferred too</summary>
+        /// <param name="overwrite">replace the content of an existing file</param>
+        Stream CreateDirect(string path, FileSystemEntry source, bool overwrite);
+    }
+
+    /// <summary>
     /// optional part of a file system that needs the size of a file before its content, for example to send it with HTTP
     /// </summary>
     public interface ISizedFileSystem

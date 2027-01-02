@@ -12,8 +12,25 @@ namespace Aurora.IO.FileSystem
     /// <summary>
     /// the drives of this computer and network paths of the operating system
     /// </summary>
-    public class LocalFileSystem : IFileSystem
+    public class LocalFileSystem : IFileSystem, IDirectFileSystem
     {
+        // ERROR_CLOUD_FILE_ACCESS_DENIED
+        private const int c_CloudAccessDenied = unchecked((int)0x8007018B);
+        // one folder for each phone that Windows connects without a cable
+        private readonly string? m_PhoneFolder;
+
+        public LocalFileSystem() : this(RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "CrossDevice") : null)
+        {
+        }
+
+        /// <param name="phoneFolder">folder with the phones, null: there is none</param>
+        public LocalFileSystem(string? phoneFolder) => m_PhoneFolder = phoneFolder;
+
+        private bool IsOnPhone(string path)
+        {
+            return m_PhoneFolder != null && path.Length > m_PhoneFolder.Length && path[m_PhoneFolder.Length] == Path.DirectorySeparatorChar && path.StartsWith(m_PhoneFolder, StringComparison.OrdinalIgnoreCase);
+        }
+
         private static readonly bool s_IsWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
         private const int c_BufferSize = 4096;
 
@@ -38,7 +55,27 @@ namespace Aurora.IO.FileSystem
                     // removed in the meantime or locked: not usable
                 }
             }
+            roots.AddRange(GetPhones());
             return roots;
+        }
+
+        private IEnumerable<FileSystemRoot> GetPhones()
+        {
+            try
+            {
+                if (m_PhoneFolder == null || !System.IO.Directory.Exists(m_PhoneFolder))
+                    return Array.Empty<FileSystemRoot>();
+                return System.IO.Directory.GetDirectories(m_PhoneFolder).Select(phone =>
+                                                                                {
+                                                                                    // beside it are only searches of the Explorer
+                                                                                    string storage = Path.Combine(phone, "storage");
+                                                                                    return new FileSystemRoot(System.IO.Directory.Exists(storage) ? storage : phone, Path.GetFileName(phone), "Phone (wireless)", 0, 0);
+                                                                                }).ToList();
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                return Array.Empty<FileSystemRoot>();
+            }
         }
 
         /// <summary>Unix reports every pseudo file system as a drive</summary>
@@ -84,7 +121,7 @@ namespace Aurora.IO.FileSystem
             return CreateEntry((attributes & FileAttributes.Directory) != 0 ? (FileSystemInfo)new DirectoryInfo(path) : new FileInfo(path));
         }
 
-        private static FileSystemEntry? CreateEntry(FileSystemInfo info)
+        private FileSystemEntry? CreateEntry(FileSystemInfo info)
         {
             try
             {
@@ -93,6 +130,9 @@ namespace Aurora.IO.FileSystem
                 if ((int)attributes == -1)
                     return null;
                 bool isDirectory = (attributes & FileAttributes.Directory) != 0;
+                // Windows marks everything on a phone, but it can be changed
+                if (IsOnPhone(info.FullName))
+                    attributes &= ~FileAttributes.ReadOnly;
                 bool isLink = (attributes & FileAttributes.ReparsePoint) != 0 && IsLink(info.FullName);
                 return new FileSystemEntry(info.Name, info.FullName, isDirectory, info is FileInfo file ? file.Length : 0, info.LastWriteTimeUtc, attributes, isLink, GetUnixMode(info, attributes));
             }
@@ -218,12 +258,32 @@ namespace Aurora.IO.FileSystem
 #endif
         }
 
-        public void DeleteFile(string path) => File.Delete(path);
+        public void DeleteFile(string path) => Delete(path, File.Delete);
 
-        public void DeleteDirectory(string path) => System.IO.Directory.Delete(path, false);
+        public void DeleteDirectory(string path) => Delete(path, p => System.IO.Directory.Delete(p, false));
+
+        private void Delete(string path, Action<string> delete)
+        {
+            if (!IsOnPhone(path))
+            {
+                delete(path);
+                return;
+            }
+            try
+            {
+                File.SetAttributes(path, File.GetAttributes(path) & ~FileAttributes.ReadOnly);
+                delete(path);
+            }
+            catch (IOException ex) when (ex.HResult == c_CloudAccessDenied)
+            {
+                throw new UnauthorizedAccessException($"Windows does not allow other programs to delete {path} on the phone. Delete it in the Explorer or on the phone.", ex);
+            }
+        }
 
         public void Move(FileSystemEntry source, string target, bool overwrite)
         {
+            if (overwrite && IsOnPhone(target) && File.Exists(target) && !string.Equals(source.FullPath, target, StringComparison.OrdinalIgnoreCase))
+                throw CreateOverwriteProblem(target);
             if (source.IsDirectory)
                 System.IO.Directory.Move(source.FullPath, target);
             else
@@ -247,6 +307,27 @@ namespace Aurora.IO.FileSystem
         public Stream CreateFile(string path)
         {
             return new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, c_BufferSize, FileOptions.SequentialScan);
+        }
+
+        /// <summary>Windows only changes its own copy: it would look right here, but the phone would keep the old content</summary>
+        private static IOException CreateOverwriteProblem(string path)
+        {
+            return new IOException($"Windows does not send changes of existing files to the phone: {path} stays as it is. Copy it with another name, or delete the old file on the phone first.");
+        }
+
+        public bool NeedsFinalName(string path) => IsOnPhone(path);
+
+        public Stream CreateDirect(string path, FileSystemEntry source, bool overwrite)
+        {
+            if (overwrite && IsOnPhone(path))
+                throw CreateOverwriteProblem(path);
+            FileStream stream = new FileStream(path, overwrite ? FileMode.Truncate : FileMode.CreateNew, FileAccess.Write, FileShare.None, c_BufferSize, FileOptions.SequentialScan);
+#if NET7_0_OR_GREATER
+            // the file is sent when it is closed
+            if (source.LastWriteTimeUtc != default)
+                File.SetLastWriteTimeUtc(stream.SafeFileHandle, source.LastWriteTimeUtc);
+#endif
+            return stream;
         }
 
         public void SetMetadata(string path, FileSystemEntry source)
